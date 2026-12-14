@@ -281,14 +281,19 @@ function findUnbalancedDelimiters(source: string): Finding[] {
   return findings;
 }
 
+export type AnalyzeOptions = {
+  skipDelimiterCheck?: boolean;
+};
+
 export function analyzeLocally(
   source: string,
   fileName = 'untitled.js',
   customLanguage?: string,
+  options?: AnalyzeOptions,
 ): ScoreResult {
   const lines = source.split(/\r?\n/);
   const findings: Finding[] = [
-    ...findUnbalancedDelimiters(source),
+    ...(options?.skipDelimiterCheck ? [] : findUnbalancedDelimiters(source)),
     ...findByLine(source, /\b(TODO|FIXME)\b/i, {
       type: 'error', title: 'Unresolved task marker', detail: 'This code still contains a TODO or FIXME marker.', severity: 'low',
     }),

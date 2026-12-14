@@ -11,6 +11,16 @@ import {
   type AIProvider,
   type ScoreResult,
 } from '../lib/scoring';
+import {
+  aggregateWeaknessTags,
+  clearHistory,
+  deriveTagIds,
+  formatRelativeTime,
+  loadHistory,
+  saveSubmission,
+  saveSubmissions,
+  type StoredSubmission,
+} from '../lib/weakness';
 
 type IconProps = { size?: number; strokeWidth?: number };
 
@@ -34,6 +44,14 @@ function ScoreIcon() {
 
 function FileIcon() {
   return <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M13.5 3H7.75A1.75 1.75 0 0 0 6 4.75v14.5A1.75 1.75 0 0 0 7.75 21h8.5A1.75 1.75 0 0 0 18 19.25V7.5L13.5 3Z" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" /><path d="M13 3v5h5M9 13h6M9 16.5h4" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" /></svg>;
+}
+
+function GitHubIcon({ size = 16 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M12 2C6.48 2 2 6.58 2 12.25c0 4.53 2.87 8.37 6.84 9.73.5.1.68-.22.68-.49 0-.24-.01-.88-.01-1.72-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.63.07-.62.07-.62 1 .07 1.53 1.06 1.53 1.06.9 1.57 2.36 1.12 2.94.85.09-.66.35-1.12.63-1.37-2.22-.26-4.56-1.14-4.56-5.07 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.3.1-2.7 0 0 .84-.28 2.75 1.05a9.36 9.36 0 0 1 5 0c1.91-1.33 2.75-1.05 2.75-1.05.55 1.4.2 2.44.1 2.7.64.72 1.03 1.63 1.03 2.75 0 3.94-2.34 4.8-4.57 5.06.36.32.68.94.68 1.9 0 1.37-.01 2.47-.01 2.81 0 .27.18.6.69.49A10.25 10.25 0 0 0 22 12.25C22 6.58 17.52 2 12 2Z" />
+    </svg>
+  );
 }
 
 function AnalysisSpinner({ tone = 'dark' }: { tone?: 'dark' | 'light' }) {
@@ -98,6 +116,14 @@ export default function Home() {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const gutterRef = useRef<HTMLDivElement>(null);
 
+  // Weakness history + GitHub sync state
+  const [history, setHistory] = useState<StoredSubmission[]>([]);
+  const [githubUsername, setGithubUsername] = useState('');
+  const [githubRepos, setGithubRepos] = useState<{ name: string; description: string; language: string }[]>([]);
+  const [selectedRepo, setSelectedRepo] = useState('');
+  const [isSyncingGithub, setIsSyncingGithub] = useState(false);
+  const [githubStatus, setGithubStatus] = useState<string | null>(null);
+
   // Load credentials from browser localStorage on client mount
   useEffect(() => {
     try {
@@ -114,12 +140,70 @@ export default function Home() {
     } catch {
       // Ignore localStorage issues in sandboxed environments
     }
+    setHistory(loadHistory());
   }, []);
 
   const lines = useMemo(() => code.split('\n'), [code]);
   const editorHeight = Math.min(Math.max(lines.length * 24 + 48, 156), 390);
   const safetyBlock = code.trim() ? getBlockingReason(code) : null;
   const safetyMessage = submissionError ?? (safetyBlock ? `${safetyBlock.message}${safetyBlock.line ? ` Line ${safetyBlock.line}.` : ''}` : (!code.trim() ? 'Add some code before scoring.' : null));
+
+  const weaknessTags = useMemo(() => aggregateWeaknessTags(history), [history]);
+  const currentTagIds = useMemo(() => (scoreResult ? deriveTagIds(scoreResult.findings) : []), [scoreResult]);
+
+  async function fetchGithubRepos() {
+    const username = githubUsername.trim();
+    if (!username) {
+      setGithubStatus('Enter a GitHub username first.');
+      return;
+    }
+    setIsSyncingGithub(true);
+    setGithubStatus(null);
+    try {
+      const response = await fetch(`/api/github?username=${encodeURIComponent(username)}`);
+      const data = await response.json() as { repos?: { name: string; description: string; language: string }[]; error?: string };
+      if (!response.ok) throw new Error(data.error ?? 'Could not fetch repositories.');
+      setGithubRepos(data.repos ?? []);
+      setSelectedRepo(data.repos?.[0]?.name ?? '');
+      setGithubStatus(data.repos?.length ? `Found ${data.repos.length} public repositories.` : 'No public repositories found for this user.');
+    } catch (error) {
+      setGithubRepos([]);
+      setGithubStatus(error instanceof Error ? error.message : 'Could not fetch repositories.');
+    } finally {
+      setIsSyncingGithub(false);
+    }
+  }
+
+  async function syncGithubRepo() {
+    const username = githubUsername.trim();
+    if (!username || !selectedRepo) {
+      setGithubStatus('Pick a repository to sync.');
+      return;
+    }
+    setIsSyncingGithub(true);
+    setGithubStatus(null);
+    try {
+      const response = await fetch(`/api/github?username=${encodeURIComponent(username)}&repo=${encodeURIComponent(selectedRepo)}`);
+      const data = await response.json() as { submissions?: StoredSubmission[]; error?: string };
+      if (!response.ok) throw new Error(data.error ?? 'GitHub sync failed.');
+      const submissions = data.submissions ?? [];
+      if (submissions.length === 0) {
+        setGithubStatus('No scorable code changes were found in recent commits.');
+        return;
+      }
+      setHistory(saveSubmissions(submissions));
+      setGithubStatus(`Imported ${submissions.length} recent ${submissions.length === 1 ? 'commit' : 'commits'} into your weakness history.`);
+    } catch (error) {
+      setGithubStatus(error instanceof Error ? error.message : 'GitHub sync failed.');
+    } finally {
+      setIsSyncingGithub(false);
+    }
+  }
+
+  function handleClearHistory() {
+    clearHistory();
+    setHistory([]);
+  }
 
   async function loadModelsForApiKey(overrideKey?: string) {
     const keyToUse = (overrideKey ?? tempApiKey).trim();
@@ -264,8 +348,21 @@ export default function Home() {
         const line = 'line' in payload && payload.line ? ` Line ${payload.line}.` : '';
         throw new Error(`${error}${line}`);
       }
-      setScoreResult(payload as ScoreResult);
+      const scored = payload as ScoreResult;
+      setScoreResult(scored);
       setScoreExpanded(false);
+      if (!('error' in payload)) {
+        setHistory(saveSubmission({
+          id: `paste-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          timestamp: new Date().toISOString(),
+          source: 'paste',
+          fileName,
+          language: selectedLanguage,
+          score: scored.score,
+          findings: scored.findings,
+          tagIds: deriveTagIds(scored.findings),
+        }));
+      }
     } catch (error) {
       setScoreResult(null);
       setSubmissionError(error instanceof Error ? error.message : 'This submission could not be scored.');
@@ -410,6 +507,60 @@ export default function Home() {
           </div>
         </div>
 
+        <div className="mt-5 rounded-[14px] border border-[#dce6e6] bg-white px-5 py-4 shadow-[0_4px_16px_rgba(9,44,77,.03)] sm:px-6" aria-label="GitHub history sync">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <GitHubIcon />
+              <p className="text-[13px] font-semibold text-[#29475b]">Sync from GitHub</p>
+              <span className="rounded bg-[#ecf7f1] px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-[#3d9168]">Public repos · no login</span>
+            </div>
+            <p className="text-[10px] text-[#8da0a6]">Scores the code added in the last 5 commits of a public repository.</p>
+          </div>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <input
+              type="text"
+              value={githubUsername}
+              onChange={(event) => setGithubUsername(event.target.value)}
+              onKeyDown={(event) => { if (event.key === 'Enter') fetchGithubRepos(); }}
+              placeholder="GitHub username"
+              aria-label="GitHub username"
+              className="w-44 rounded-lg border border-[#dce6e6] bg-[#fbfcfc] px-3 py-1.5 text-[12px] font-medium text-[#29475b] outline-none transition placeholder:text-[#a8b8ba] focus:border-[#76cca2] focus:bg-white"
+            />
+            <button
+              type="button"
+              onClick={fetchGithubRepos}
+              disabled={isSyncingGithub || !githubUsername.trim()}
+              className="rounded-lg border border-[#dce6e6] px-3 py-1.5 text-[11px] font-semibold text-[#52717b] transition hover:border-[#9ecfba] hover:text-[#286f51] disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {isSyncingGithub ? 'Working...' : 'Find repos'}
+            </button>
+            {githubRepos.length > 0 && (
+              <>
+                <select
+                  value={selectedRepo}
+                  onChange={(event) => setSelectedRepo(event.target.value)}
+                  aria-label="Select repository"
+                  className="max-w-[220px] cursor-pointer rounded-lg border border-[#dce6e6] bg-[#fbfcfc] px-2 py-1.5 text-[12px] font-semibold text-[#29475b] outline-none transition focus:border-[#76cca2] focus:bg-white"
+                >
+                  {githubRepos.map((item) => (
+                    <option key={item.name} value={item.name}>{item.name}</option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={syncGithubRepo}
+                  disabled={isSyncingGithub || !selectedRepo}
+                  className="flex items-center gap-1.5 rounded-lg bg-[#102742] px-3 py-1.5 text-[11px] font-semibold text-white transition hover:bg-[#1a3c5e] disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {isSyncingGithub ? 'Syncing...' : 'Sync recent commits'}
+                  {isSyncingGithub ? <AnalysisSpinner /> : null}
+                </button>
+              </>
+            )}
+          </div>
+          {githubStatus && <p className="mt-2 text-[11px] font-medium text-[#52717b]">{githubStatus}</p>}
+        </div>
+
         <div className="mt-9" aria-live="polite">
           <div className="mb-4 flex items-end justify-between px-1">
             <div>
@@ -491,6 +642,56 @@ export default function Home() {
                     )}
                   </div>
                 )}
+              </>
+            )}
+          </div>
+        </div>
+
+        <div className="mt-9">
+          <div className="mb-4 flex items-end justify-between px-1">
+            <div>
+              <p className="mb-2 text-[10px] font-bold uppercase tracking-[0.18em] text-[#5ca982]">Recurring patterns</p>
+              <h2 className="text-[22px] font-semibold tracking-[-0.035em] text-[#102742]">Weakness tags</h2>
+            </div>
+            {history.length > 0 && (
+              <button type="button" onClick={handleClearHistory} className="text-[11px] font-medium text-[#b35d5d] transition hover:underline">
+                Clear history ({history.length})
+              </button>
+            )}
+          </div>
+          <div className={`rounded-[16px] border bg-white p-5 shadow-[0_8px_30px_rgba(9,44,77,.04)] transition-colors sm:p-6 ${weaknessTags.length > 0 ? 'border-[#bfe6d1]' : 'border-[#dce6e6]'}`}>
+            {history.length === 0 ? (
+              <div className="flex min-h-[60px] items-center justify-center gap-3 text-center">
+                <div className="flex h-9 w-9 items-center justify-center rounded-full bg-[#f0f8f4] text-[#6abb8e]"><FileIcon /></div>
+                <div className="text-left">
+                  <p className="text-[13px] font-medium text-[#58717e]">Your weakness profile will appear here</p>
+                  <p className="mt-1 text-[11px] text-[#9aabad]">Score code or sync a GitHub repository to start tracking recurring mistakes.</p>
+                </div>
+              </div>
+            ) : weaknessTags.length === 0 ? (
+              <p className="text-[13px] font-medium text-[#4b9975]">No recurring weakness patterns found in {history.length} tracked {history.length === 1 ? 'submission' : 'submissions'}. Keep it up!</p>
+            ) : (
+              <>
+                <p className="text-[11px] text-[#718794]">Patterns the reviewer keeps finding across your {history.length} tracked {history.length === 1 ? 'submission' : 'submissions'}.</p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {weaknessTags.map((tag) => {
+                    const inCurrent = currentTagIds.includes(tag.id);
+                    return (
+                      <div
+                        key={tag.id}
+                        className={`rounded-lg border px-3 py-2 ${tag.category === 'security' ? 'border-[#f2d9c2] bg-[#fdf8f2]' : 'border-[#eee3c4] bg-[#fdfbf2]'} ${inCurrent ? 'ring-2 ring-[#75c79e]' : ''}`}
+                      >
+                        <p className="flex items-center gap-1.5 text-[12px] font-semibold text-[#29475b]">
+                          {tag.label}
+                          {inCurrent && <span className="rounded bg-[#e2f7eb] px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-[#3d9168]">In this submission</span>}
+                        </p>
+                        <p className="mt-0.5 text-[10px] text-[#8da0a6]">
+                          Detected {tag.count}x · last {formatRelativeTime(tag.lastSeen)}{tag.lastFileName ? ` · ${tag.lastFileName}` : ''}
+                        </p>
+                      </div>
+                    );
+                  })}
+                </div>
               </>
             )}
           </div>
