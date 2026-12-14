@@ -6,6 +6,7 @@ export type Finding = {
   type: FindingType;
   title: string;
   detail: string;
+  fix?: string;
   line?: number;
   severity: FindingSeverity;
 };
@@ -25,6 +26,7 @@ export type ScoreResult = {
   securityFlaws: number;
   checks: { label: string; value: string; tone: CheckTone }[];
   findings: Finding[];
+  weaknessTags?: string[];
 };
 
 export const SUPPORTED_LANGUAGES = [
@@ -125,7 +127,7 @@ export function compressCodeForPrompt(source: string, maxLen = 8000): string {
 }
 
 export const COMPACT_SYSTEM_PROMPT =
-  'Terse code quality scorer. Output JSON only: {"score":<0-100>,"errors":<count>,"securityFlaws":<count>,"summary":"<max 25 words>","findings":[{"type":"error"|"security","title":"<terse>","detail":"<terse>","line":<num>,"severity":"high"|"medium"|"low"}]}. Max 5 findings. No preamble or markdown fences.';
+  'Terse code quality scorer. Output JSON only: {"score":<0-100>,"errors":<count>,"securityFlaws":<count>,"summary":"<max 25 words>","findings":[{"type":"error"|"security","title":"<terse>","detail":"<terse>","fix":"<one-sentence remedy>","line":<num>,"severity":"high"|"medium"|"low"}],"weaknessTags":["<UPPER_SNAKE_CATEGORY>"]}. Max 5 findings and 3 weakness tags. If known recurring weaknesses are provided, explicitly call them out in the summary when the code repeats one. No preamble or markdown fences.';
 
 const languageByExtension: Record<string, string> = {
   js: 'JavaScript', jsx: 'JSX', ts: 'TypeScript', tsx: 'TSX', py: 'Python',
@@ -291,7 +293,6 @@ export function analyzeLocally(
   customLanguage?: string,
   options?: AnalyzeOptions,
 ): ScoreResult {
-  const lines = source.split(/\r?\n/);
   const findings: Finding[] = [
     ...(options?.skipDelimiterCheck ? [] : findUnbalancedDelimiters(source)),
     ...findByLine(source, /\b(TODO|FIXME)\b/i, {
@@ -330,7 +331,6 @@ export function analyzeLocally(
   const securityFlaws = findings.filter((finding) => finding.type === 'security').length;
   const score = Math.max(0, Math.min(100, 100 - Math.min(55, errors * 8) - Math.min(60, securityFlaws * 18)));
   const label = score >= 90 ? 'Excellent' : score >= 75 ? 'Good' : score >= 60 ? 'Fair' : 'Needs attention';
-  const language = customLanguage || detectLanguage(fileName);
 
   return {
     source: 'local',
@@ -344,8 +344,6 @@ export function analyzeLocally(
     checks: [
       { label: 'Errors', value: errors ? `${errors} found` : 'Clear', tone: errors ? 'watch' : 'good' },
       { label: 'Security flaws', value: securityFlaws ? `${securityFlaws} found` : 'Clear', tone: securityFlaws ? 'watch' : 'good' },
-      { label: 'Lines analyzed', value: `${lines.length}`, tone: 'good' },
-      { label: 'Language', value: language, tone: 'good' },
     ],
     findings: findings.slice(0, 12),
   };
@@ -370,12 +368,19 @@ export function normalizeAgentResult(
       type: finding.type === 'security' ? 'security' as const : 'error' as const,
       title: finding.title.slice(0, 100),
       detail: finding.detail.slice(0, 240),
+      fix: typeof finding.fix === 'string' && finding.fix.trim() ? finding.fix.trim().slice(0, 200) : undefined,
       line: typeof finding.line === 'number' ? Math.max(1, Math.round(finding.line)) : undefined,
       severity: (finding.severity === 'high' || finding.severity === 'medium' ? finding.severity : 'low') as FindingSeverity,
     }];
   }).slice(0, 12) : fallback.findings;
+  const weaknessTags = Array.isArray(candidate.weaknessTags)
+    ? candidate.weaknessTags
+      .filter((tag): tag is string => typeof tag === 'string' && tag.trim().length > 0)
+      .map((tag) => tag.trim().slice(0, 40))
+      .slice(0, 6)
+    : undefined;
 
-  const resolvedLanguage = customLanguage || fallback.checks.find((check) => check.label === 'Language')?.value || detectLanguage(fileName);
+  const resolvedLanguage = customLanguage || detectLanguage(fileName);
 
   return {
     source: 'ai',
@@ -387,9 +392,8 @@ export function normalizeAgentResult(
     checks: [
       { label: 'Errors', value: errors ? `${errors} found` : 'Clear', tone: errors ? 'watch' : 'good' },
       { label: 'Security flaws', value: securityFlaws ? `${securityFlaws} found` : 'Clear', tone: securityFlaws ? 'watch' : 'good' },
-      { label: 'Lines analyzed', value: `${fallback.checks.find((check) => check.label === 'Lines analyzed')?.value ?? '—'}`, tone: 'good' },
-      { label: 'Language', value: resolvedLanguage, tone: 'good' },
     ],
     findings,
+    weaknessTags: weaknessTags && weaknessTags.length > 0 ? weaknessTags : undefined,
   };
 }

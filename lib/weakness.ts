@@ -166,3 +166,85 @@ export function formatRelativeTime(isoTimestamp: string): string {
   if (diffDays < 30) return `${diffDays}d ago`;
   return new Date(isoTimestamp).toLocaleDateString();
 }
+
+export type ProfileDimension = { label: string; value: number };
+
+const ELEGANCE_TAG_IDS = ['TODO_MARKERS', 'DEBUG_LOGGING', OTHER_TAG_ID];
+
+export function computeProfileBreakdown(history: StoredSubmission[]): ProfileDimension[] | null {
+  if (history.length === 0) return null;
+  const totals = { security: 0, logic: 0, elegance: 0 };
+  for (const submission of history) {
+    for (const finding of submission.findings) {
+      const id = deriveTagId(finding);
+      if (finding.type === 'security') {
+        totals.security += 1;
+      } else if (ELEGANCE_TAG_IDS.indexOf(id) !== -1) {
+        totals.elegance += 1;
+      } else {
+        totals.logic += 1;
+      }
+    }
+  }
+  const clamp = (value: number) => Math.max(0, Math.min(100, Math.round(value)));
+  const mean = history.reduce((sum, item) => sum + item.score, 0) / history.length;
+  const variance = history.reduce((sum, item) => sum + (item.score - mean) * (item.score - mean), 0) / history.length;
+  return [
+    { label: 'Security Hygiene', value: clamp(100 - (totals.security / history.length) * 15) },
+    { label: 'Logic & Complexity', value: clamp(100 - (totals.logic / history.length) * 10) },
+    { label: 'Elegance & DRY', value: clamp(100 - (totals.elegance / history.length) * 12) },
+    { label: 'Historical Consistency', value: clamp(100 - Math.sqrt(variance) * 2) },
+  ];
+}
+
+export function profileLevel(averageScore: number): string {
+  if (averageScore >= 85) return 'Level 4: Advanced Software Craftsman';
+  if (averageScore >= 70) return 'Level 3: Competent Builder';
+  if (averageScore >= 50) return 'Level 2: Developing Coder';
+  return 'Level 1: Beginner';
+}
+
+export function computeDeltaMessages(history: StoredSubmission[]): string[] {
+  if (history.length < 2) return [];
+  const messages: string[] = [];
+  const latest = history[0];
+  const oldest = history[history.length - 1];
+  const delta = latest.score - oldest.score;
+  if (delta > 0) {
+    messages.push(`Score improved by ${delta} points since your first tracked submission (${oldest.score} → ${latest.score}).`);
+  } else if (delta < 0) {
+    messages.push(`Score dropped by ${Math.abs(delta)} points since your first tracked submission (${oldest.score} → ${latest.score}).`);
+  } else {
+    messages.push(`Score held steady at ${latest.score} across your tracked submissions.`);
+  }
+
+  const recentCount = Math.min(3, history.length);
+  const recentIds: string[] = [];
+  for (const submission of history.slice(0, recentCount)) {
+    for (const id of submission.tagIds) {
+      if (recentIds.indexOf(id) === -1) recentIds.push(id);
+    }
+  }
+  const olderIds: string[] = [];
+  for (const submission of history.slice(recentCount)) {
+    for (const id of submission.tagIds) {
+      if (olderIds.indexOf(id) === -1) olderIds.push(id);
+    }
+  }
+  const resolved = olderIds.filter((id) => id !== OTHER_TAG_ID && recentIds.indexOf(id) === -1).slice(0, 3);
+  for (const id of resolved) {
+    messages.push(`RESOLVED: ${tagRuleById(id)?.label ?? id} — none in your last ${recentCount} submissions.`);
+  }
+
+  const earlierIds: string[] = [];
+  for (const submission of history.slice(1)) {
+    for (const id of submission.tagIds) {
+      if (earlierIds.indexOf(id) === -1) earlierIds.push(id);
+    }
+  }
+  const repeated = latest.tagIds.filter((id) => id !== OTHER_TAG_ID && earlierIds.indexOf(id) !== -1).slice(0, 3);
+  for (const id of repeated) {
+    messages.push(`REPEATED: ${tagRuleById(id)?.label ?? id} — found again in your latest submission.`);
+  }
+  return messages;
+}

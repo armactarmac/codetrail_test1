@@ -14,12 +14,16 @@ import {
 import {
   aggregateWeaknessTags,
   clearHistory,
+  computeDeltaMessages,
+  computeProfileBreakdown,
   deriveTagIds,
   formatRelativeTime,
   loadHistory,
+  profileLevel,
   saveSubmission,
   saveSubmissions,
   type StoredSubmission,
+  type WeaknessTag,
 } from '../lib/weakness';
 
 type IconProps = { size?: number; strokeWidth?: number };
@@ -51,6 +55,48 @@ function GitHubIcon({ size = 16 }: { size?: number }) {
     <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
       <path d="M12 2C6.48 2 2 6.58 2 12.25c0 4.53 2.87 8.37 6.84 9.73.5.1.68-.22.68-.49 0-.24-.01-.88-.01-1.72-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.63.07-.62.07-.62 1 .07 1.53 1.06 1.53 1.06.9 1.57 2.36 1.12 2.94.85.09-.66.35-1.12.63-1.37-2.22-.26-4.56-1.14-4.56-5.07 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.3.1-2.7 0 0 .84-.28 2.75 1.05a9.36 9.36 0 0 1 5 0c1.91-1.33 2.75-1.05 2.75-1.05.55 1.4.2 2.44.1 2.7.64.72 1.03 1.63 1.03 2.75 0 3.94-2.34 4.8-4.57 5.06.36.32.68.94.68 1.9 0 1.37-.01 2.47-.01 2.81 0 .27.18.6.69.49A10.25 10.25 0 0 0 22 12.25C22 6.58 17.52 2 12 2Z" />
     </svg>
+  );
+}
+
+function severityRank(severity: string): number {
+  if (severity === 'high') return 0;
+  if (severity === 'medium') return 1;
+  return 2;
+}
+
+function StatCard({ label, value, tone = 'good', title }: { label: string; value: string; tone?: 'good' | 'watch'; title?: string }) {
+  return (
+    <div className="rounded-lg bg-[#f7faf9] px-3 py-2" title={title}>
+      <p className="text-[10px] font-medium text-[#8da0a6]">{label}</p>
+      <p className={`mt-1 truncate text-[11px] font-semibold ${tone === 'watch' ? 'text-[#b6844f]' : 'text-[#4b9975]'}`}>{value}</p>
+    </div>
+  );
+}
+
+function WeaknessTagChips({ tags, currentTagIds }: { tags: WeaknessTag[]; currentTagIds: string[] }) {
+  if (tags.length === 0) {
+    return <p className="text-[13px] font-medium text-[#4b9975]">No recurring weakness patterns found yet. Keep it up!</p>;
+  }
+  return (
+    <div className="flex flex-wrap gap-2">
+      {tags.map((tag) => {
+        const inCurrent = currentTagIds.includes(tag.id);
+        return (
+          <div
+            key={tag.id}
+            className={`rounded-lg border px-3 py-2 ${tag.category === 'security' ? 'border-[#f2d9c2] bg-[#fdf8f2]' : 'border-[#eee3c4] bg-[#fdfbf2]'} ${inCurrent ? 'ring-2 ring-[#75c79e]' : ''}`}
+          >
+            <p className="flex items-center gap-1.5 text-[12px] font-semibold text-[#29475b]">
+              {tag.label}
+              {inCurrent && <span className="rounded bg-[#e2f7eb] px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-[#3d9168]">In this submission</span>}
+            </p>
+            <p className="mt-0.5 text-[10px] text-[#8da0a6]">
+              Detected {tag.count}x · last {formatRelativeTime(tag.lastSeen)}{tag.lastFileName ? ` · ${tag.lastFileName}` : ''}
+            </p>
+          </div>
+        );
+      })}
+    </div>
   );
 }
 
@@ -123,6 +169,8 @@ export default function Home() {
   const [selectedRepo, setSelectedRepo] = useState('');
   const [isSyncingGithub, setIsSyncingGithub] = useState(false);
   const [githubStatus, setGithubStatus] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<'workspace' | 'profile'>('workspace');
+  const [showAllFindings, setShowAllFindings] = useState(false);
 
   // Load credentials from browser localStorage on client mount
   useEffect(() => {
@@ -150,6 +198,19 @@ export default function Home() {
 
   const weaknessTags = useMemo(() => aggregateWeaknessTags(history), [history]);
   const currentTagIds = useMemo(() => (scoreResult ? deriveTagIds(scoreResult.findings) : []), [scoreResult]);
+  const profileBreakdown = useMemo(() => computeProfileBreakdown(history), [history]);
+  const deltaMessages = useMemo(() => computeDeltaMessages(history), [history]);
+  const averageScore = history.length > 0 ? Math.round(history.reduce((sum, item) => sum + item.score, 0) / history.length) : 0;
+  const previousSubmission = history.length > 1 ? history[1] : null;
+  const scoreDelta = scoreResult && previousSubmission ? scoreResult.score - previousSubmission.score : null;
+  const topFinding = scoreResult && scoreResult.findings.length > 0
+    ? [...scoreResult.findings].sort((a, b) => severityRank(a.severity) - severityRank(b.severity))[0]
+    : null;
+  const recurringHits = currentTagIds.filter((id) => weaknessTags.some((tag) => tag.id === id)).length;
+  const recommendation = scoreResult
+    ? (scoreResult.findings.find((finding) => finding.fix)?.fix
+      ?? (scoreResult.findings.length > 0 ? scoreResult.summary : 'No action needed — code looks clean.'))
+    : '';
 
   async function fetchGithubRepos() {
     const username = githubUsername.trim();
@@ -281,6 +342,7 @@ export default function Home() {
       setLanguageManuallySelected(false);
       setScoreResult(null);
       setScoreExpanded(false);
+      setShowAllFindings(false);
       setSubmissionError(null);
       setAiErrorFallback(null);
     };
@@ -296,6 +358,7 @@ export default function Home() {
     }
     setScoreResult(null);
     setScoreExpanded(false);
+    setShowAllFindings(false);
     setSubmissionError(null);
     setAiErrorFallback(null);
   }
@@ -336,6 +399,7 @@ export default function Home() {
           provider,
           apiKey: activeKey,
           model,
+          knownWeaknesses: weaknessTags.slice(0, 5).map((tag) => tag.label),
         }),
       });
       const payload = await response.json() as ScoreResult | { error?: string; isAiError?: boolean; fallbackResult?: ScoreResult; line?: number };
@@ -351,6 +415,7 @@ export default function Home() {
       const scored = payload as ScoreResult;
       setScoreResult(scored);
       setScoreExpanded(false);
+      setShowAllFindings(false);
       if (!('error' in payload)) {
         setHistory(saveSubmission({
           id: `paste-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
@@ -407,6 +472,29 @@ export default function Home() {
       </header>
 
       <section id="top" className="mx-auto max-w-[820px] scroll-mt-8 px-5 pb-24 lg:px-8" aria-label="Code scoring workspace">
+        <div className="mb-5 flex items-center gap-2" role="tablist" aria-label="App sections">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'workspace'}
+            onClick={() => setActiveTab('workspace')}
+            className={`rounded-lg px-4 py-2 text-[12px] font-semibold transition ${activeTab === 'workspace' ? 'bg-[#102742] text-white shadow-[0_4px_12px_rgba(16,39,66,.16)]' : 'border border-[#dce6e6] bg-white text-[#52717b] hover:border-[#9ecfba] hover:text-[#286f51]'}`}
+          >
+            Workspace
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'profile'}
+            onClick={() => setActiveTab('profile')}
+            className={`rounded-lg px-4 py-2 text-[12px] font-semibold transition ${activeTab === 'profile' ? 'bg-[#102742] text-white shadow-[0_4px_12px_rgba(16,39,66,.16)]' : 'border border-[#dce6e6] bg-white text-[#52717b] hover:border-[#9ecfba] hover:text-[#286f51]'}`}
+          >
+            Student Profile{history.length > 0 ? ` · ${history.length}` : ''}
+          </button>
+        </div>
+
+        {activeTab === 'workspace' && (
+        <>
         <div className="overflow-hidden rounded-[18px] border border-[#dce6e6] bg-white shadow-soft">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e8eeee] px-5 py-3.5 sm:px-6">
             <div className="flex flex-wrap items-center gap-2.5">
@@ -461,6 +549,7 @@ export default function Home() {
                 }
                 setScoreResult(null);
                 setScoreExpanded(false);
+                setShowAllFindings(false);
                 setSubmissionError(null);
                 setAiErrorFallback(null);
               }}
@@ -610,13 +699,22 @@ export default function Home() {
                       <p className="text-[10px] text-[#9aabad]">out of 100</p>
                     </div>
                   </div>
-                  <div className="grid min-w-[250px] flex-1 grid-cols-2 gap-2 sm:grid-cols-4">
+                  <div className="grid min-w-[250px] flex-1 grid-cols-2 gap-2 sm:grid-cols-3">
                     {scoreResult.checks.map((check) => (
-                      <div key={check.label} className="rounded-lg bg-[#f7faf9] px-3 py-2">
-                        <p className="text-[10px] font-medium text-[#8da0a6]">{check.label}</p>
-                        <p className={`mt-1 text-[11px] font-semibold ${check.tone === 'watch' ? 'text-[#b6844f]' : 'text-[#4b9975]'}`}>{check.value}</p>
-                      </div>
+                      <StatCard key={check.label} label={check.label} value={check.value} tone={check.tone} />
                     ))}
+                    <StatCard
+                      label="Score change"
+                      value={scoreDelta === null ? 'No history yet' : `${scoreDelta > 0 ? '↑' : scoreDelta < 0 ? '↓' : '–'} ${scoreDelta === 0 ? 'same' : Math.abs(scoreDelta)} vs last`}
+                      tone={scoreDelta !== null && scoreDelta < 0 ? 'watch' : 'good'}
+                    />
+                    <StatCard label="Top issue" value={topFinding ? topFinding.title : 'None'} tone={topFinding ? 'watch' : 'good'} />
+                    <StatCard
+                      label="Recurring weaknesses"
+                      value={recurringHits ? `${recurringHits} repeated` : 'Clear'}
+                      tone={recurringHits ? 'watch' : 'good'}
+                    />
+                    <StatCard label="Recommendation" value={recommendation} title={recommendation} tone={scoreResult.findings.length > 0 ? 'watch' : 'good'} />
                   </div>
                   <button type="button" aria-expanded={scoreExpanded} onClick={() => setScoreExpanded((expanded) => !expanded)} className="flex shrink-0 items-center gap-1.5 rounded-lg border border-[#dce6e6] px-3 py-2 text-[11px] font-semibold text-[#52717b] transition hover:border-[#9ecfba] hover:text-[#286f51]">
                     {scoreExpanded ? 'Hide details' : 'View details'}<span className={`text-[#55b887] transition-transform ${scoreExpanded ? 'rotate-90' : ''}`}>→</span>
@@ -630,12 +728,24 @@ export default function Home() {
                     {scoreResult.findings.length > 0 ? (
                       <div className="mt-4 space-y-2">
                         <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#8da0a6]">Findings</p>
-                        {scoreResult.findings.slice(0, 6).map((finding, index) => (
+                        {(showAllFindings ? scoreResult.findings : scoreResult.findings.slice(0, 6)).map((finding, index) => (
                           <div key={`${finding.title}-${finding.line ?? index}`} className="flex items-start gap-2 text-[11px] leading-5 text-[#718794]">
                             <span className={`mt-1 h-1.5 w-1.5 shrink-0 rounded-full ${finding.type === 'security' ? 'bg-[#df9a63]' : 'bg-[#d1b46c]'}`} />
-                            <span><span className="font-semibold text-[#4b6470]">{finding.title}</span>{finding.line ? ` · line ${finding.line}` : ''} — {finding.detail}</span>
+                            <span>
+                              <span className="font-semibold text-[#4b6470]">{finding.title}</span>{finding.line ? ` · line ${finding.line}` : ''} — {finding.detail}
+                              {finding.fix && <span className="mt-0.5 block text-[#4b9975]">Fix: {finding.fix}</span>}
+                            </span>
                           </div>
                         ))}
+                        {scoreResult.findings.length > 6 && (
+                          <button
+                            type="button"
+                            onClick={() => setShowAllFindings((show) => !show)}
+                            className="text-[11px] font-semibold text-[#286f51] underline hover:text-[#194835]"
+                          >
+                            {showAllFindings ? 'Show fewer findings' : `Show all ${scoreResult.findings.length} findings`}
+                          </button>
+                        )}
                       </div>
                     ) : (
                       <p className="mt-4 text-[12px] text-[#4b9975]">No findings detected.</p>
@@ -673,29 +783,111 @@ export default function Home() {
             ) : (
               <>
                 <p className="text-[11px] text-[#718794]">Patterns the reviewer keeps finding across your {history.length} tracked {history.length === 1 ? 'submission' : 'submissions'}.</p>
-                <div className="mt-3 flex flex-wrap gap-2">
-                  {weaknessTags.map((tag) => {
-                    const inCurrent = currentTagIds.includes(tag.id);
-                    return (
-                      <div
-                        key={tag.id}
-                        className={`rounded-lg border px-3 py-2 ${tag.category === 'security' ? 'border-[#f2d9c2] bg-[#fdf8f2]' : 'border-[#eee3c4] bg-[#fdfbf2]'} ${inCurrent ? 'ring-2 ring-[#75c79e]' : ''}`}
-                      >
-                        <p className="flex items-center gap-1.5 text-[12px] font-semibold text-[#29475b]">
-                          {tag.label}
-                          {inCurrent && <span className="rounded bg-[#e2f7eb] px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-[#3d9168]">In this submission</span>}
-                        </p>
-                        <p className="mt-0.5 text-[10px] text-[#8da0a6]">
-                          Detected {tag.count}x · last {formatRelativeTime(tag.lastSeen)}{tag.lastFileName ? ` · ${tag.lastFileName}` : ''}
-                        </p>
-                      </div>
-                    );
-                  })}
+                <div className="mt-3">
+                  <WeaknessTagChips tags={weaknessTags} currentTagIds={currentTagIds} />
                 </div>
               </>
             )}
           </div>
         </div>
+        </>
+        )}
+
+        {activeTab === 'profile' && (
+        <div>
+          <div className="rounded-[16px] border border-[#dce6e6] bg-white p-5 shadow-[0_8px_30px_rgba(9,44,77,.04)] sm:p-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="mb-2 text-[10px] font-bold uppercase tracking-[0.18em] text-[#5ca982]">Longitudinal view</p>
+                <h2 className="text-[20px] font-semibold tracking-[-0.03em] text-[#102742]">Student Profile</h2>
+              </div>
+              {history.length > 0 && (
+                <button type="button" onClick={handleClearHistory} className="text-[11px] font-medium text-[#b35d5d] transition hover:underline">
+                  Clear history ({history.length})
+                </button>
+              )}
+            </div>
+
+            {history.length === 0 ? (
+              <div className="mt-4 flex min-h-[80px] items-center justify-center gap-3 text-center">
+                <div className="flex h-9 w-9 items-center justify-center rounded-full bg-[#f0f8f4] text-[#6abb8e]"><ScoreIcon /></div>
+                <div className="text-left">
+                  <p className="text-[13px] font-medium text-[#58717e]">No tracked submissions yet</p>
+                  <p className="mt-1 text-[11px] text-[#9aabad]">Score code or sync a GitHub repository in the Workspace tab to build your profile.</p>
+                </div>
+              </div>
+            ) : (
+              <>
+                <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3">
+                  <StatCard label="Tracked submissions" value={`${history.length}`} />
+                  <StatCard label="Average score" value={`${averageScore}`} tone={averageScore >= 75 ? 'good' : 'watch'} />
+                  <StatCard label="Latest score" value={`${history[0].score}`} tone={history[0].score >= 75 ? 'good' : 'watch'} />
+                </div>
+                <p className="mt-4 text-[13px] font-semibold text-[#29475b]">{profileLevel(averageScore)}</p>
+
+                {profileBreakdown && (
+                  <div className="mt-4 space-y-3">
+                    <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#8da0a6]">Skill breakdown</p>
+                    {profileBreakdown.map((dimension) => (
+                      <div key={dimension.label}>
+                        <div className="flex items-center justify-between text-[11px]">
+                          <span className="font-medium text-[#58717e]">{dimension.label}</span>
+                          <span className="font-semibold text-[#29475b]">{dimension.value}/100</span>
+                        </div>
+                        <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-[#e5efeb]">
+                          <div className="h-full rounded-full bg-[#67c797]" style={{ width: `${dimension.value}%` }} />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {deltaMessages.length > 0 && (
+                  <div className="mt-4 space-y-1.5 border-t border-[#edf1f1] pt-4">
+                    <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#8da0a6]">Progress notes</p>
+                    {deltaMessages.map((message, index) => (
+                      <p key={index} className={`text-[11px] leading-5 ${message.startsWith('RESOLVED') ? 'text-[#4b9975]' : message.startsWith('REPEATED') ? 'text-[#b6844f]' : 'text-[#718794]'}`}>
+                        {message.startsWith('RESOLVED') ? '✓ ' : message.startsWith('REPEATED') ? '⚠ ' : ''}{message}
+                      </p>
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+
+          {history.length > 0 && (
+            <div className="mt-5 rounded-[16px] border border-[#bfe6d1] bg-white p-5 shadow-[0_8px_30px_rgba(9,44,77,.04)] sm:p-6">
+              <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#8da0a6]">Weakness tags</p>
+              <div className="mt-3">
+                <WeaknessTagChips tags={weaknessTags} currentTagIds={[]} />
+              </div>
+            </div>
+          )}
+
+          {history.length > 0 && (
+            <div className="mt-5 rounded-[16px] border border-[#dce6e6] bg-white p-5 shadow-[0_8px_30px_rgba(9,44,77,.04)] sm:p-6">
+              <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#8da0a6]">Recent submissions</p>
+              <div className="mt-3 space-y-2">
+                {history.map((submission) => (
+                  <div key={submission.id} className="flex items-center justify-between gap-3 rounded-lg bg-[#f7faf9] px-3 py-2">
+                    <div className="min-w-0">
+                      <p className="truncate text-[12px] font-semibold text-[#29475b]">
+                        <span className={`mr-2 rounded px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider ${submission.source === 'github' ? 'bg-[#e8eef7] text-[#3b5f8f]' : 'bg-[#ecf7f1] text-[#3d9168]'}`}>{submission.source === 'github' ? 'GitHub' : 'Paste'}</span>
+                        {submission.repo && submission.commitSha ? `${submission.repo} @ ${submission.commitSha}` : submission.fileName}
+                      </p>
+                      <p className="mt-0.5 truncate text-[10px] text-[#8da0a6]">
+                        {submission.commitMessage ?? `${submission.language} · ${submission.findings.length} findings`} · {formatRelativeTime(submission.timestamp)}
+                      </p>
+                    </div>
+                    <span className={`shrink-0 text-[13px] font-bold ${submission.score >= 75 ? 'text-[#4b9975]' : submission.score >= 50 ? 'text-[#b6844f]' : 'text-[#b45f5f]'}`}>{submission.score}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+        )}
       </section>
 
       {/* Inline Free AI Setup Modal */}

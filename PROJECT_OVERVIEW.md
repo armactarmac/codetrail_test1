@@ -94,3 +94,42 @@ To help anyone test and demonstrate Code Trails immediately, we created a dedica
 ## 6. Summary
 
 Code Trails bridges the gap between complex developer tools and simple everyday usability. Whether you are a student learning to code, a seasoned developer doing a quick sanity check, or a team lead auditing security, Code Trails gives you instantaneous, private, and actionable code health scores in one click.
+
+---
+
+## 7. Work in Progress — Learning History Features
+
+Code Trails now tracks a student's growth over time instead of reviewing every submission in a vacuum. Everything is stored privately in the browser (`localStorage`) — no accounts, no server database.
+
+### A. Weakness Tags (Recurring Pattern Detection)
+Every finding — from the local rule engine or the AI reviewer — is normalized into a canonical weakness tag (for example `SECRET_EXPOSURE`, `SQL_INJECTION`, `BRACKET_BALANCE`, `EMPTY_CATCH`, `TODO_MARKERS`). The **Weakness tags** panel aggregates these across all past submissions and shows:
+* How many times each pattern was detected and when it was last seen.
+* A highlighted **"In this submission"** marker when the current code repeats a known weakness.
+* When an AI key is connected, the student's known weaknesses are included in the AI prompt, so the reviewer explicitly calls out repeated mistakes and returns a one-sentence **Fix** suggestion for each finding.
+
+### B. Persistent Submission Memory
+Every scored submission (pasted code and GitHub-synced commits) is saved locally with its score, findings, and tags — the last 30 submissions, deduplicated by commit SHA for GitHub imports. A **Clear history** control wipes the profile at any time.
+
+### C. Public GitHub Repository Sync
+A **Sync from GitHub** card lets a student import their real development history without any login: enter a GitHub username, pick one of their **public repositories**, and Code Trails fetches the last 5 commits, scores the code added in each commit with the local rule engine, and adds the results to the weakness history.
+* No OAuth setup required — this works entirely with GitHub's public REST API.
+* Limits (by design, for this WIP): public repositories only, and GitHub's unauthenticated rate limit of 60 requests/hour.
+
+### D. Student Profile Tab
+A second tab on the main page gives the longitudinal view:
+* **Skill breakdown bars**: Security Hygiene, Logic & Complexity, Elegance & DRY, and Historical Consistency, computed from the tracked findings and score trend.
+* **Progress notes**: simple delta messages such as "Score improved by 12 points since your first tracked submission", "RESOLVED: Empty error handlers — none in your last 3 submissions", and "REPEATED: Hardcoded secrets — found again in your latest submission."
+* **Recent submissions list**: pasted and GitHub-sourced entries side by side with their scores.
+
+### E. Upgraded Analysis Box
+The score summary now shows the fields that actually matter: Errors, Security flaws, **Score change vs the previous submission**, **Top issue**, **Recurring weaknesses hit**, and a **Recommendation**. The old "Lines analyzed" and "Language" cards were removed (both are already visible in the editor header), and findings lists can be fully expanded with fix suggestions.
+
+### F. Roadmap (Future Scope)
+| Planned | Why it is not in this build yet |
+| :--- | :--- |
+| Real GitHub OAuth login | Needs a registered GitHub OAuth App; enables **private** repositories and per-student server-side profiles. |
+| Server-side database | Multi-student history beyond one browser; needed for classroom dashboards. |
+| AST-based duplicate/DRY detection | Deeper thematic tags (copy-pasted logic, recursion without base cases) beyond keyword patterns. |
+| Full-repository AI review | Whole-codebase analysis is token-expensive; current WIP scores commit-by-commit diffs. |
+| Weekly progress digest | Scheduled summary of resolved vs repeated weaknesses. |
+
