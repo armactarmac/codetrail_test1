@@ -17,7 +17,12 @@ Catching these problems manually takes hours of tedious review, and commercial s
 
 ## 2. What is Currently Built in the App?
 
-Everything in Code Trails is designed to be streamlined in a single, clean workspace without unnecessary menus or page hopping:
+Everything in Code Trails is organized into four focused pages, connected by a shared navigation bar:
+
+* **Score** (`/`) — the code editor and results, described in A–D below.
+* **Student Profile** (`/profile`) — weakness tags, skill breakdown, and submission history (see section 7).
+* **GitHub Sync** (`/sync`) — import public commit history (see section 7).
+* **Settings** (`/settings`) — the free AI connection, described in E below.
 
 ### A. Interactive Code Editor & File Drop Zone
 * **Line-Numbered Editor:** A clean monospace code editor with a synchronized line counter, making it effortless to pinpoint issues.
@@ -57,7 +62,7 @@ For developers who want deeper, human-like explanations, Code Trails includes an
 | **Next.js 14** | Web Application Framework | Modern foundation built by Vercel that powers the website, user interface, and backend server APIs together seamlessly. |
 | **React 18** | User Interface Library | Makes buttons, animations, and editor interactions feel snappy, fast, and smooth without page reloads. |
 | **TypeScript** | Type-Safe Programming Language | Catches mistakes and typos while building the project, making the code reliable and bug-free. |
-| **Tailwind CSS** | Modern Styling System | Creates the clean, attractive, mint-and-navy aesthetic with fast loading speeds and mobile responsiveness. |
+| **Tailwind CSS** | Modern Styling System | Powers the clean, neutral interface (zinc palette with a teal accent) and fast loading speeds with mobile responsiveness. |
 | **Google Gemini API** | Generative AI Service | Provides fast, free, intelligent code analysis and explanations using Google's Flash models. |
 | **OpenRouter** | AI Model Gateway | Gives users the option to connect other free open-source models (like Meta's Llama 3 or Qwen). |
 | **Browser LocalStorage** | Device-Only Memory Storage | Securely keeps your chosen settings and API keys on your own computer without needing user accounts or server databases. |
