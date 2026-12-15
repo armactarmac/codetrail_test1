@@ -3,12 +3,13 @@ import {
   analyzeLocally,
   compressCodeForPrompt,
   COMPACT_SYSTEM_PROMPT,
+  detectLanguage,
   FREE_PROVIDERS,
-  getBlockingReason,
   normalizeAgentResult,
   type AIProvider,
   type ScoreResult,
 } from '../../../lib/scoring';
+import { insertSubmission } from '../../../lib/db';
 
 export const runtime = 'nodejs';
 
@@ -19,7 +20,21 @@ type ScoreRequest = {
   provider?: unknown;
   apiKey?: unknown;
   model?: unknown;
+  knownWeaknesses?: unknown;
 };
+
+function parseKnownWeaknesses(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+    .map((item) => item.trim().slice(0, 40))
+    .slice(0, 8);
+}
+
+function weaknessPromptSuffix(knownWeaknesses: string[]): string {
+  if (knownWeaknesses.length === 0) return '';
+  return `\n\nKnown recurring weaknesses for this user: ${knownWeaknesses.join(', ')}. Explicitly point it out in the summary if this code repeats one of them.`;
+}
 
 function extractJsonObject(text: string): unknown {
   const clean = text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
@@ -85,6 +100,7 @@ async function scoreWithGemini(
   apiKey: string,
   modelName: string,
   fallback: ScoreResult,
+  knownWeaknesses: string[] = [],
 ): Promise<ScoreResult> {
   const agentCode = compressCodeForPrompt(code, 8000);
 
@@ -140,12 +156,12 @@ async function scoreWithGemini(
           contents: [
             {
               role: 'user',
-              parts: [{ text: `${COMPACT_SYSTEM_PROMPT}\n\nLang:${language}|File:${fileName}\n\`\`\`\n${agentCode}\n\`\`\`` }],
+              parts: [{ text: `${COMPACT_SYSTEM_PROMPT}${weaknessPromptSuffix(knownWeaknesses)}\n\nLang:${language}|File:${fileName}\n\`\`\`\n${agentCode}\n\`\`\`` }],
             },
           ],
           generationConfig: {
             temperature: 0,
-            maxOutputTokens: 250,
+            maxOutputTokens: 700,
           },
         }),
         signal: AbortSignal.timeout(20000),
@@ -211,6 +227,7 @@ async function scoreWithOpenRouter(
   apiKey: string,
   modelName: string,
   fallback: ScoreResult,
+  knownWeaknesses: string[] = [],
 ): Promise<ScoreResult> {
   const provider = FREE_PROVIDERS.openrouter;
   const endpoint = provider.endpoint;
@@ -229,11 +246,11 @@ async function scoreWithOpenRouter(
     body: JSON.stringify({
       model,
       temperature: 0,
-      max_tokens: 180,
+      max_tokens: 700,
       response_format: { type: 'json_object' },
       messages: [
         { role: 'system', content: COMPACT_SYSTEM_PROMPT },
-        { role: 'user', content: `Lang:${language}|File:${fileName}\n\`\`\`\n${agentCode}\n\`\`\`` },
+        { role: 'user', content: `${weaknessPromptSuffix(knownWeaknesses)}\n\nLang:${language}|File:${fileName}\n\`\`\`\n${agentCode}\n\`\`\`` },
       ],
     }),
     signal: AbortSignal.timeout(20000),
@@ -278,11 +295,12 @@ async function scoreWithAgent(
   apiKey: string,
   modelName: string,
   fallback: ScoreResult,
+  knownWeaknesses: string[] = [],
 ): Promise<ScoreResult> {
   if (providerKey === 'gemini') {
-    return scoreWithGemini(code, fileName, language, apiKey, modelName, fallback);
+    return scoreWithGemini(code, fileName, language, apiKey, modelName, fallback, knownWeaknesses);
   }
-  return scoreWithOpenRouter(code, fileName, language, apiKey, modelName, fallback);
+  return scoreWithOpenRouter(code, fileName, language, apiKey, modelName, fallback, knownWeaknesses);
 }
 
 export async function POST(request: Request) {
@@ -299,13 +317,9 @@ export async function POST(request: Request) {
   if (!code.trim()) return NextResponse.json({ error: 'Code is required.' }, { status: 400 });
   if (code.length > 10_000_000) return NextResponse.json({ error: 'Code exceeds the 10 MB limit.' }, { status: 413 });
 
-  const blockingReason = getBlockingReason(code);
-  if (blockingReason) {
-    return NextResponse.json({ blocked: true, error: blockingReason.message, category: blockingReason.category, line: blockingReason.line }, { status: 422 });
-  }
-
   const localResult = analyzeLocally(code, fileName, language);
-  const resolvedLanguage = localResult.checks.find((check) => check.label === 'Language')?.value ?? 'Plain text';
+  const resolvedLanguage = language ?? detectLanguage(fileName);
+  const knownWeaknesses = parseKnownWeaknesses(body.knownWeaknesses);
 
   const explicitKey = typeof body.apiKey === 'string' && body.apiKey.trim() ? body.apiKey.trim() : (process.env.AI_AGENT_API_KEY ?? '');
   const rawProvider = typeof body.provider === 'string' ? body.provider : 'gemini';
@@ -314,11 +328,20 @@ export async function POST(request: Request) {
 
   // If no AI key was provided, respond with local scan results
   if (!explicitKey) {
+    insertSubmission({ source: 'paste', fileName, language: resolvedLanguage, score: localResult.score, findings: localResult.findings });
     return NextResponse.json(localResult);
   }
 
   try {
-    const result = await scoreWithAgent(code, fileName, resolvedLanguage, providerKey, explicitKey, model, localResult);
+    const result = await scoreWithAgent(code, fileName, resolvedLanguage, providerKey, explicitKey, model, localResult, knownWeaknesses);
+    insertSubmission({
+      source: 'paste',
+      fileName,
+      language: resolvedLanguage,
+      score: result.score,
+      findings: result.findings,
+      detectorVersion: `ai-${providerKey}-${model || 'auto'}`.slice(0, 80),
+    });
     return NextResponse.json(result);
   } catch (error) {
     const message = error instanceof Error ? error.message : 'AI scoring failed.';

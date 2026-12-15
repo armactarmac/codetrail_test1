@@ -6,14 +6,9 @@ export type Finding = {
   type: FindingType;
   title: string;
   detail: string;
+  fix?: string;
   line?: number;
   severity: FindingSeverity;
-};
-
-export type BlockingReason = {
-  category: 'SQL injection' | 'Remote code execution';
-  message: string;
-  line?: number;
 };
 
 export type ScoreResult = {
@@ -25,6 +20,7 @@ export type ScoreResult = {
   securityFlaws: number;
   checks: { label: string; value: string; tone: CheckTone }[];
   findings: Finding[];
+  weaknessTags?: string[];
 };
 
 export const SUPPORTED_LANGUAGES = [
@@ -125,7 +121,7 @@ export function compressCodeForPrompt(source: string, maxLen = 8000): string {
 }
 
 export const COMPACT_SYSTEM_PROMPT =
-  'Terse code quality scorer. Output JSON only: {"score":<0-100>,"errors":<count>,"securityFlaws":<count>,"summary":"<max 25 words>","findings":[{"type":"error"|"security","title":"<terse>","detail":"<terse>","line":<num>,"severity":"high"|"medium"|"low"}]}. Max 5 findings. No preamble or markdown fences.';
+  'Terse code quality scorer. Output JSON only: {"score":<0-100>,"errors":<count>,"securityFlaws":<count>,"summary":"<max 25 words>","findings":[{"type":"error"|"security","title":"<terse>","detail":"<terse>","fix":"<one-sentence remedy>","line":<num>,"severity":"high"|"medium"|"low"}],"weaknessTags":["<UPPER_SNAKE_CATEGORY>"]}. Max 5 findings and 3 weakness tags. If known recurring weaknesses are provided, explicitly call them out in the summary when the code repeats one. No preamble or markdown fences.';
 
 const languageByExtension: Record<string, string> = {
   js: 'JavaScript', jsx: 'JSX', ts: 'TypeScript', tsx: 'TSX', py: 'Python',
@@ -163,29 +159,6 @@ export function detectLanguageFromCode(source: string): SupportedLanguage {
   if (/\b(?:interface|type)\s+\w+\s*[={]|:\s*(?:string|number|boolean|unknown|void)\b/.test(code)) return 'TypeScript';
   if (/\b(?:const|let|var|function|require\s*\(|module\.exports|console\.log)\b/.test(code)) return 'JavaScript';
   return 'Plain text';
-}
-
-const blockingRules: { category: BlockingReason['category']; pattern: RegExp; message: string }[] = [
-  {
-    category: 'SQL injection',
-    pattern: /(?:['\"]\s*(?:or|and)\s+['\"]?\d+['\"]?\s*=\s*['\"]?\d+|union\s+select|;\s*--|(?:sleep|benchmark)\s*\(|waitfor\s+delay)/i,
-    message: 'This submission matches a SQL-injection pattern and was blocked.',
-  },
-  {
-    category: 'Remote code execution',
-    pattern: /(?:\beval\s*\(|\bnew\s+Function\s*\(|\b(?:system|shell_exec|passthru|popen)\s*\(|\b(?:child_process\.exec|os\.system|subprocess\.(?:run|popen|call))\s*\(|require\s*\(\s*['\"]child_process['\"]|Runtime\.getRuntime\(\)\.exec\s*\(|curl\s+[^\n|]+\|\s*(?:sh|bash)|wget\s+[^\n|]+\|\s*(?:sh|bash))/i,
-    message: 'This submission matches a remote-code-execution pattern and was blocked.',
-  },
-];
-
-export function getBlockingReason(source: string): BlockingReason | null {
-  for (const rule of blockingRules) {
-    const match = source.match(rule.pattern);
-    if (match) {
-      return { category: rule.category, message: rule.message, line: match.index === undefined ? undefined : lineNumberAt(source, match.index) };
-    }
-  }
-  return null;
 }
 
 function lineNumberAt(source: string, index: number) {
@@ -281,14 +254,18 @@ function findUnbalancedDelimiters(source: string): Finding[] {
   return findings;
 }
 
+export type AnalyzeOptions = {
+  skipDelimiterCheck?: boolean;
+};
+
 export function analyzeLocally(
   source: string,
   fileName = 'untitled.js',
   customLanguage?: string,
+  options?: AnalyzeOptions,
 ): ScoreResult {
-  const lines = source.split(/\r?\n/);
   const findings: Finding[] = [
-    ...findUnbalancedDelimiters(source),
+    ...(options?.skipDelimiterCheck ? [] : findUnbalancedDelimiters(source)),
     ...findByLine(source, /\b(TODO|FIXME)\b/i, {
       type: 'error', title: 'Unresolved task marker', detail: 'This code still contains a TODO or FIXME marker.', severity: 'low',
     }),
@@ -325,7 +302,6 @@ export function analyzeLocally(
   const securityFlaws = findings.filter((finding) => finding.type === 'security').length;
   const score = Math.max(0, Math.min(100, 100 - Math.min(55, errors * 8) - Math.min(60, securityFlaws * 18)));
   const label = score >= 90 ? 'Excellent' : score >= 75 ? 'Good' : score >= 60 ? 'Fair' : 'Needs attention';
-  const language = customLanguage || detectLanguage(fileName);
 
   return {
     source: 'local',
@@ -339,8 +315,6 @@ export function analyzeLocally(
     checks: [
       { label: 'Errors', value: errors ? `${errors} found` : 'Clear', tone: errors ? 'watch' : 'good' },
       { label: 'Security flaws', value: securityFlaws ? `${securityFlaws} found` : 'Clear', tone: securityFlaws ? 'watch' : 'good' },
-      { label: 'Lines analyzed', value: `${lines.length}`, tone: 'good' },
-      { label: 'Language', value: language, tone: 'good' },
     ],
     findings: findings.slice(0, 12),
   };
@@ -365,12 +339,19 @@ export function normalizeAgentResult(
       type: finding.type === 'security' ? 'security' as const : 'error' as const,
       title: finding.title.slice(0, 100),
       detail: finding.detail.slice(0, 240),
+      fix: typeof finding.fix === 'string' && finding.fix.trim() ? finding.fix.trim().slice(0, 200) : undefined,
       line: typeof finding.line === 'number' ? Math.max(1, Math.round(finding.line)) : undefined,
       severity: (finding.severity === 'high' || finding.severity === 'medium' ? finding.severity : 'low') as FindingSeverity,
     }];
   }).slice(0, 12) : fallback.findings;
+  const weaknessTags = Array.isArray(candidate.weaknessTags)
+    ? candidate.weaknessTags
+      .filter((tag): tag is string => typeof tag === 'string' && tag.trim().length > 0)
+      .map((tag) => tag.trim().slice(0, 40))
+      .slice(0, 6)
+    : undefined;
 
-  const resolvedLanguage = customLanguage || fallback.checks.find((check) => check.label === 'Language')?.value || detectLanguage(fileName);
+  const resolvedLanguage = customLanguage || detectLanguage(fileName);
 
   return {
     source: 'ai',
@@ -382,9 +363,8 @@ export function normalizeAgentResult(
     checks: [
       { label: 'Errors', value: errors ? `${errors} found` : 'Clear', tone: errors ? 'watch' : 'good' },
       { label: 'Security flaws', value: securityFlaws ? `${securityFlaws} found` : 'Clear', tone: securityFlaws ? 'watch' : 'good' },
-      { label: 'Lines analyzed', value: `${fallback.checks.find((check) => check.label === 'Lines analyzed')?.value ?? '—'}`, tone: 'good' },
-      { label: 'Language', value: resolvedLanguage, tone: 'good' },
     ],
     findings,
+    weaknessTags: weaknessTags && weaknessTags.length > 0 ? weaknessTags : undefined,
   };
 }
