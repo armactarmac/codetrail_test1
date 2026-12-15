@@ -8,3 +8,11 @@ out
 
 # SQLite database (prototype)
 .data/
+
+# OpenNext
+.open-next
+
+# wrangler files
+.wrangler
+.dev.vars*
+!.dev.vars.example

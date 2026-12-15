@@ -8,7 +8,7 @@ export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const limitParam = Number(searchParams.get('limit'));
   const limit = Number.isFinite(limitParam) && limitParam > 0 ? Math.min(limitParam, 500) : 30;
-  const submissions = listSubmissions(limit);
+  const submissions = await listSubmissions(limit);
   return NextResponse.json({
     submissions,
     tags: aggregateWeaknessTags(submissions),
@@ -17,6 +17,6 @@ export async function GET(request: Request) {
 }
 
 export async function DELETE() {
-  clearSubmissions();
+  await clearSubmissions();
   return NextResponse.json({ cleared: true });
 }

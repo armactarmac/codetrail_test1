@@ -328,13 +328,13 @@ export async function POST(request: Request) {
 
   // If no AI key was provided, respond with local scan results
   if (!explicitKey) {
-    insertSubmission({ source: 'paste', fileName, language: resolvedLanguage, score: localResult.score, findings: localResult.findings });
+    await insertSubmission({ source: 'paste', fileName, language: resolvedLanguage, score: localResult.score, findings: localResult.findings });
     return NextResponse.json(localResult);
   }
 
   try {
     const result = await scoreWithAgent(code, fileName, resolvedLanguage, providerKey, explicitKey, model, localResult, knownWeaknesses);
-    insertSubmission({
+    await insertSubmission({
       source: 'paste',
       fileName,
       language: resolvedLanguage,
