@@ -31,5 +31,17 @@
 			// Replace with the real id from `npx wrangler d1 create codetrails` before deploying
 			"database_id": "REPLACE_ME"
 		}
-	]
+	],
+	"previews": {
+		"d1_databases": [
+			{
+				"binding": "DB",
+				// Preview builds: paste a database id here too (see note in the deploy checklist)
+				"database_id": "REPLACE_ME_PREVIEW"
+			}
+		],
+		"images": {
+			"binding": "IMAGES"
+		}
+	}
 }
