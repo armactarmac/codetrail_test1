@@ -1,8 +1,8 @@
 'use client';
 
-import { useState } from 'react';
-import { formatRelativeTime, saveSubmissions, type StoredSubmission } from '../../lib/weakness';
-import { EmptyState, GitHubIcon, PageHeader, Spinner, useHistory, scoreTone } from '../../components/ui';
+import { useCallback, useEffect, useState } from 'react';
+import { formatRelativeTime, type StoredSubmission } from '../../lib/weakness';
+import { EmptyState, GitHubIcon, PageHeader, Spinner, scoreTone } from '../../components/ui';
 
 type RepoSummary = { name: string; description: string; language: string };
 
@@ -14,7 +14,24 @@ export default function SyncPage() {
   const [status, setStatus] = useState<string | null>(null);
   const [statusTone, setStatusTone] = useState<'info' | 'error'>('info');
 
-  const [history, setHistory] = useHistory();
+  const [history, setHistory] = useState<StoredSubmission[]>([]);
+
+  const loadHistory = useCallback(async () => {
+    try {
+      const response = await fetch('/api/submissions?limit=500');
+      if (response.ok) {
+        const data = await response.json() as { submissions?: StoredSubmission[] };
+        setHistory(data.submissions ?? []);
+      }
+    } catch {
+      // Keep the previous view on network failure.
+    }
+  }, []);
+
+  useEffect(() => {
+    loadHistory();
+  }, [loadHistory]);
+
   const githubImports = history.filter((submission) => submission.source === 'github');
 
   function setStatusMessage(message: string, tone: 'info' | 'error' = 'info') {
@@ -62,8 +79,8 @@ export default function SyncPage() {
         setStatusMessage('No scorable code changes were found in recent commits.');
         return;
       }
-      setHistory(saveSubmissions(submissions));
-      setStatusMessage(`Imported ${submissions.length} recent ${submissions.length === 1 ? 'commit' : 'commits'} into your history. View them on your profile.`);
+      await loadHistory();
+      setStatusMessage(`Imported ${submissions.length} recent ${submissions.length === 1 ? 'commit' : 'commits'} into the database. View them on your profile.`);
     } catch (error) {
       setStatusMessage(error instanceof Error ? error.message : 'GitHub sync failed.', 'error');
     } finally {

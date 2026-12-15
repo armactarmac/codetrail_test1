@@ -5,11 +5,11 @@ import {
   COMPACT_SYSTEM_PROMPT,
   detectLanguage,
   FREE_PROVIDERS,
-  getBlockingReason,
   normalizeAgentResult,
   type AIProvider,
   type ScoreResult,
 } from '../../../lib/scoring';
+import { insertSubmission } from '../../../lib/db';
 
 export const runtime = 'nodejs';
 
@@ -317,11 +317,6 @@ export async function POST(request: Request) {
   if (!code.trim()) return NextResponse.json({ error: 'Code is required.' }, { status: 400 });
   if (code.length > 10_000_000) return NextResponse.json({ error: 'Code exceeds the 10 MB limit.' }, { status: 413 });
 
-  const blockingReason = getBlockingReason(code);
-  if (blockingReason) {
-    return NextResponse.json({ blocked: true, error: blockingReason.message, category: blockingReason.category, line: blockingReason.line }, { status: 422 });
-  }
-
   const localResult = analyzeLocally(code, fileName, language);
   const resolvedLanguage = language ?? detectLanguage(fileName);
   const knownWeaknesses = parseKnownWeaknesses(body.knownWeaknesses);
@@ -333,11 +328,20 @@ export async function POST(request: Request) {
 
   // If no AI key was provided, respond with local scan results
   if (!explicitKey) {
+    insertSubmission({ source: 'paste', fileName, language: resolvedLanguage, score: localResult.score, findings: localResult.findings });
     return NextResponse.json(localResult);
   }
 
   try {
     const result = await scoreWithAgent(code, fileName, resolvedLanguage, providerKey, explicitKey, model, localResult, knownWeaknesses);
+    insertSubmission({
+      source: 'paste',
+      fileName,
+      language: resolvedLanguage,
+      score: result.score,
+      findings: result.findings,
+      detectorVersion: `ai-${providerKey}-${model || 'auto'}`.slice(0, 80),
+    });
     return NextResponse.json(result);
   } catch (error) {
     const message = error instanceof Error ? error.message : 'AI scoring failed.';

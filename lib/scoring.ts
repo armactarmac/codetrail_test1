@@ -11,12 +11,6 @@ export type Finding = {
   severity: FindingSeverity;
 };
 
-export type BlockingReason = {
-  category: 'SQL injection' | 'Remote code execution';
-  message: string;
-  line?: number;
-};
-
 export type ScoreResult = {
   source: 'local' | 'ai';
   score: number;
@@ -165,29 +159,6 @@ export function detectLanguageFromCode(source: string): SupportedLanguage {
   if (/\b(?:interface|type)\s+\w+\s*[={]|:\s*(?:string|number|boolean|unknown|void)\b/.test(code)) return 'TypeScript';
   if (/\b(?:const|let|var|function|require\s*\(|module\.exports|console\.log)\b/.test(code)) return 'JavaScript';
   return 'Plain text';
-}
-
-const blockingRules: { category: BlockingReason['category']; pattern: RegExp; message: string }[] = [
-  {
-    category: 'SQL injection',
-    pattern: /(?:['\"]\s*(?:or|and)\s+['\"]?\d+['\"]?\s*=\s*['\"]?\d+|union\s+select|;\s*--|(?:sleep|benchmark)\s*\(|waitfor\s+delay)/i,
-    message: 'This submission matches a SQL-injection pattern and was blocked.',
-  },
-  {
-    category: 'Remote code execution',
-    pattern: /(?:\beval\s*\(|\bnew\s+Function\s*\(|\b(?:system|shell_exec|passthru|popen)\s*\(|\b(?:child_process\.exec|os\.system|subprocess\.(?:run|popen|call))\s*\(|require\s*\(\s*['\"]child_process['\"]|Runtime\.getRuntime\(\)\.exec\s*\(|curl\s+[^\n|]+\|\s*(?:sh|bash)|wget\s+[^\n|]+\|\s*(?:sh|bash))/i,
-    message: 'This submission matches a remote-code-execution pattern and was blocked.',
-  },
-];
-
-export function getBlockingReason(source: string): BlockingReason | null {
-  for (const rule of blockingRules) {
-    const match = source.match(rule.pattern);
-    if (match) {
-      return { category: rule.category, message: rule.message, line: match.index === undefined ? undefined : lineNumberAt(source, match.index) };
-    }
-  }
-  return null;
 }
 
 function lineNumberAt(source: string, index: number) {

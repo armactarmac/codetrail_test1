@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { analyzeLocally, type Finding } from '../../../lib/scoring';
 import { deriveTagIds, type StoredSubmission } from '../../../lib/weakness';
+import { insertSubmission } from '../../../lib/db';
 
 export const runtime = 'nodejs';
 
@@ -147,7 +148,20 @@ export async function GET(request: Request) {
         const diff = await diffResponse.text();
         const committedAt = commit.commit.committer?.date ?? commit.commit.author?.date ?? new Date().toISOString();
         const submission = scoreCommit(diff, repo, commit.sha, commit.commit.message, committedAt, repoDetail?.language ?? null);
-        if (submission) submissions.push(submission);
+        if (submission) {
+          insertSubmission({
+            source: 'github',
+            fileName: submission.fileName,
+            language: submission.language,
+            score: submission.score,
+            findings: submission.findings,
+            repo: submission.repo,
+            commitSha: submission.commitSha,
+            commitMessage: submission.commitMessage,
+            detectorVersion: 'local-rules-v1',
+          });
+          submissions.push(submission);
+        }
       } catch {
         continue;
       }

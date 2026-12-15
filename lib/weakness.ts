@@ -33,7 +33,7 @@ type TagRule = {
   pattern: RegExp;
 };
 
-const TAG_RULES: TagRule[] = [
+export const TAG_RULES: TagRule[] = [
   { id: 'SECRET_EXPOSURE', label: 'Hardcoded secrets', category: 'security', severity: 'high', pattern: /secret|password|api[_ ]?key|credential|token/i },
   { id: 'SQL_INJECTION', label: 'SQL injection risk', category: 'security', severity: 'high', pattern: /sql/i },
   { id: 'XSS_INJECTION', label: 'Unsafe HTML injection', category: 'security', severity: 'high', pattern: /html injection|innerhtml|dangerously/i },
@@ -66,64 +66,6 @@ export function deriveTagIds(findings: Finding[]): string[] {
 
 function tagRuleById(id: string): TagRule | undefined {
   return TAG_RULES.find((rule) => rule.id === id);
-}
-
-const STORAGE_KEY = 'codetrails_history';
-const MAX_HISTORY = 30;
-
-function isStoredSubmission(value: unknown): value is StoredSubmission {
-  if (!value || typeof value !== 'object') return false;
-  const candidate = value as Partial<StoredSubmission>;
-  return typeof candidate.id === 'string'
-    && typeof candidate.timestamp === 'string'
-    && typeof candidate.score === 'number'
-    && Array.isArray(candidate.findings)
-    && Array.isArray(candidate.tagIds);
-}
-
-export function loadHistory(): StoredSubmission[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as unknown;
-    return Array.isArray(parsed) ? parsed.filter(isStoredSubmission) : [];
-  } catch {
-    return [];
-  }
-}
-
-export function saveSubmission(submission: StoredSubmission): StoredSubmission[] {
-  const history = [submission, ...loadHistory().filter((item) => item.id !== submission.id)]
-    .sort((a, b) => b.timestamp.localeCompare(a.timestamp))
-    .slice(0, MAX_HISTORY);
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(history));
-  } catch {
-    // Ignore storage failures (private mode, quota).
-  }
-  return history;
-}
-
-export function saveSubmissions(submissions: StoredSubmission[]): StoredSubmission[] {
-  let history = loadHistory();
-  for (const submission of submissions) {
-    history = [submission, ...history.filter((item) => item.id !== submission.id)];
-  }
-  history = history.sort((a, b) => b.timestamp.localeCompare(a.timestamp)).slice(0, MAX_HISTORY);
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(history));
-  } catch {
-    // Ignore storage failures.
-  }
-  return history;
-}
-
-export function clearHistory(): void {
-  try {
-    localStorage.removeItem(STORAGE_KEY);
-  } catch {
-    // Ignore storage failures.
-  }
 }
 
 export function aggregateWeaknessTags(history: StoredSubmission[]): WeaknessTag[] {

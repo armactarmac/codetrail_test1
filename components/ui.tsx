@@ -1,8 +1,8 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useState, type ReactNode } from 'react';
-import { formatRelativeTime, loadHistory, type StoredSubmission, type WeaknessTag } from '../lib/weakness';
+import { type ReactNode } from 'react';
+import { formatRelativeTime, type WeaknessTag } from '../lib/weakness';
 
 export function Spinner({ className = '' }: { className?: string }) {
   return (
@@ -102,14 +102,6 @@ export function WeaknessTagChips({ tags, highlightIds = [] }: { tags: WeaknessTa
       })}
     </ul>
   );
-}
-
-export function useHistory(): [StoredSubmission[], (next: StoredSubmission[]) => void] {
-  const [history, setHistory] = useState<StoredSubmission[]>([]);
-  useEffect(() => {
-    setHistory(loadHistory());
-  }, []);
-  return [history, setHistory];
 }
 
 export function FileIcon({ size = 15 }: { size?: number }) {

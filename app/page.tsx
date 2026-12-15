@@ -6,15 +6,13 @@ import {
   defaultExtensionByLanguage,
   detectLanguage,
   detectLanguageFromCode,
-  getBlockingReason,
   SUPPORTED_LANGUAGES,
   type ScoreResult,
 } from '../lib/scoring';
 import {
-  aggregateWeaknessTags,
   deriveTagIds,
-  saveSubmission,
   type StoredSubmission,
+  type WeaknessTag,
 } from '../lib/weakness';
 import {
   FileIcon,
@@ -24,7 +22,6 @@ import {
   StatCard,
   UploadIcon,
   WeaknessTagChips,
-  useHistory,
   scoreTone,
 } from '../components/ui';
 
@@ -48,11 +45,24 @@ export default function ScorePage() {
   const [isScoring, setIsScoring] = useState(false);
   const [hasAiKey, setHasAiKey] = useState(false);
 
-  const [history, setHistory] = useHistory();
+  const [history, setHistory] = useState<StoredSubmission[]>([]);
+  const [serverTags, setServerTags] = useState<WeaknessTag[]>([]);
 
   const inputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const gutterRef = useRef<HTMLDivElement>(null);
+
+  async function refreshServerData() {
+    try {
+      const response = await fetch('/api/submissions');
+      if (!response.ok) return;
+      const data = await response.json() as { submissions?: StoredSubmission[]; tags?: WeaknessTag[] };
+      setHistory(data.submissions ?? []);
+      setServerTags(data.tags ?? []);
+    } catch {
+      // Keep the previous view on network failure.
+    }
+  }
 
   useEffect(() => {
     try {
@@ -60,14 +70,14 @@ export default function ScorePage() {
     } catch {
       // Ignore localStorage issues in sandboxed environments
     }
+    refreshServerData();
   }, []);
 
   const lines = useMemo(() => code.split('\n'), [code]);
   const editorHeight = Math.min(Math.max(lines.length * 24 + 48, 156), 390);
-  const safetyBlock = code.trim() ? getBlockingReason(code) : null;
-  const safetyMessage = submissionError ?? (safetyBlock ? `${safetyBlock.message}${safetyBlock.line ? ` Line ${safetyBlock.line}.` : ''}` : (!code.trim() ? 'Add some code before scoring.' : null));
+  const safetyMessage = submissionError ?? (!code.trim() ? 'Add some code before scoring.' : null);
 
-  const weaknessTags = useMemo(() => aggregateWeaknessTags(history), [history]);
+  const weaknessTags = serverTags;
   const currentTagIds = useMemo(() => (scoreResult ? deriveTagIds(scoreResult.findings) : []), [scoreResult]);
   const previousSubmission = history.length > 1 ? history[1] : null;
   const scoreDelta = scoreResult && previousSubmission ? scoreResult.score - previousSubmission.score : null;
@@ -127,10 +137,6 @@ export default function ScorePage() {
       setSubmissionError('Add some code before scoring.');
       return;
     }
-    if (safetyBlock) {
-      setSubmissionError(`${safetyBlock.message}${safetyBlock.line ? ` Line ${safetyBlock.line}.` : ''}`);
-      return;
-    }
     setSubmissionError(null);
     setAiErrorFallback(null);
     setIsScoring(true);
@@ -174,16 +180,7 @@ export default function ScorePage() {
       setScoreResult(scored);
       setScoreExpanded(false);
       setShowAllFindings(false);
-      setHistory(saveSubmission({
-        id: `paste-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-        timestamp: new Date().toISOString(),
-        source: 'paste',
-        fileName,
-        language: selectedLanguage,
-        score: scored.score,
-        findings: scored.findings,
-        tagIds: deriveTagIds(scored.findings),
-      }));
+      await refreshServerData();
     } catch (error) {
       setScoreResult(null);
       setSubmissionError(error instanceof Error ? error.message : 'This submission could not be scored.');
@@ -279,7 +276,7 @@ export default function ScorePage() {
           <button
             type="button"
             onClick={scoreCode}
-            disabled={isScoring || !code.trim() || Boolean(safetyBlock)}
+            disabled={isScoring || !code.trim()}
             className="inline-flex min-w-[160px] items-center justify-center gap-2 rounded-md bg-zinc-900 px-4 py-2 text-sm font-medium text-white transition hover:bg-zinc-700 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {isScoring ? <Spinner className="border-zinc-600 border-t-white" /> : null}

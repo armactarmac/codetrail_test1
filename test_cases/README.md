@@ -15,8 +15,8 @@ This folder contains sample code files across multiple programming languages (Ja
 | `05_web_injection_flaws.jsx` | React / JSX | `dangerouslySetInnerHTML`, dynamic `new Function()` | **Score: <60 (Needs attention)** · Flags XSS and dynamic code execution |
 | `06_backend_service.go` | Go | Command execution (`exec.Command`), hardcoded secret, TODO | **Score: ~60–75 (Fair)** · Security flaws & errors identified |
 | `07_java_database_service.java` | Java | SQL query string concatenation, empty `catch` block | **Score: ~60–75 (Fair)** · Unsafe SQL & error suppression flagged |
-| `08_blocked_sql_injection.sql` | SQL | `' OR '1'='1`, `UNION SELECT` attack string | 🚫 **BLOCKED BY GUARDRAIL** · Scoring disabled immediately |
-| `09_blocked_remote_execution.js` | JavaScript | `curl ... \| bash`, `child_process.exec` | 🚫 **BLOCKED BY GUARDRAIL** · Scoring disabled immediately |
+| `08_blocked_sql_injection.sql` | SQL | `' OR '1'='1`, `UNION SELECT` attack string | **Score: low (Needs attention)** · Scored normally, flagged as a high-severity SQL-injection finding |
+| `09_blocked_remote_execution.js` | JavaScript | `curl ... \| bash`, `child_process.exec` | **Score: low (Needs attention)** · Scored normally, flagged as a high-severity shell-execution finding |
 
 ---
 

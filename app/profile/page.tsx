@@ -1,35 +1,59 @@
 'use client';
 
 import Link from 'next/link';
-import { useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  aggregateWeaknessTags,
-  clearHistory,
   computeDeltaMessages,
   computeProfileBreakdown,
   formatRelativeTime,
   profileLevel,
+  type StoredSubmission,
+  type WeaknessTag,
 } from '../../lib/weakness';
 import {
   EmptyState,
   PageHeader,
   StatCard,
   WeaknessTagChips,
-  useHistory,
   scoreTone,
 } from '../../components/ui';
 
 export default function ProfilePage() {
-  const [history, setHistory] = useHistory();
+  const [history, setHistory] = useState<StoredSubmission[]>([]);
+  const [weaknessTags, setWeaknessTags] = useState<WeaknessTag[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
 
-  const weaknessTags = useMemo(() => aggregateWeaknessTags(history), [history]);
+  const load = useCallback(async () => {
+    setIsLoading(true);
+    try {
+      const response = await fetch('/api/submissions');
+      if (response.ok) {
+        const data = await response.json() as { submissions?: StoredSubmission[]; tags?: WeaknessTag[] };
+        setHistory(data.submissions ?? []);
+        setWeaknessTags(data.tags ?? []);
+      }
+    } catch {
+      // Keep the previous view on network failure.
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
   const breakdown = useMemo(() => computeProfileBreakdown(history), [history]);
   const deltaMessages = useMemo(() => computeDeltaMessages(history), [history]);
   const averageScore = history.length > 0 ? Math.round(history.reduce((sum, item) => sum + item.score, 0) / history.length) : 0;
 
-  function handleClearHistory() {
-    clearHistory();
-    setHistory([]);
+  async function handleClearHistory() {
+    try {
+      await fetch('/api/submissions', { method: 'DELETE' });
+    } catch {
+      // Surface nothing; the reload below reflects reality.
+    }
+    load();
   }
 
   return (
@@ -48,7 +72,9 @@ export default function ProfilePage() {
         ) : undefined}
       />
 
-      {history.length === 0 ? (
+      {isLoading ? (
+        <p className="text-sm text-zinc-500">Loading profile…</p>
+      ) : history.length === 0 ? (
         <EmptyState
           title="No tracked submissions yet"
           body="Score code on the Score page, or import your public GitHub commit history. Everything you submit builds the profile shown here."
