@@ -149,7 +149,7 @@ export async function GET(request: Request) {
         const committedAt = commit.commit.committer?.date ?? commit.commit.author?.date ?? new Date().toISOString();
         const submission = scoreCommit(diff, repo, commit.sha, commit.commit.message, committedAt, repoDetail?.language ?? null);
         if (submission) {
-          insertSubmission({
+          await insertSubmission({
             source: 'github',
             fileName: submission.fileName,
             language: submission.language,
