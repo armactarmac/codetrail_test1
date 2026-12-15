@@ -28,8 +28,18 @@
 		{
 			"binding": "DB",
 			"database_name": "codetrails",
-			// Replace with the real id from `npx wrangler d1 create codetrails` before deploying
-			"database_id": "REPLACE_ME"
+			"database_id": "a257092b-df86-43c8-b922-4f2e3769557d"
 		}
-	]
+	],
+	"previews": {
+		"d1_databases": [
+			{
+				"binding": "DB",
+				"database_id": "52fb4f94-19dc-4c30-a608-1895d3c8ccf6"
+			}
+		],
+		"images": {
+			"binding": "IMAGES"
+		}
+	}
 }
